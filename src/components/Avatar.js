@@ -19,6 +19,7 @@ import {
   launchGallery,
   capFirstLetter,
   getName,
+  uploadErrorMessage,
 } from "../helpers/helperFunctions";
 
 // Jamb design system
@@ -691,24 +692,44 @@ const Avatar = ({
 
   const handleAvatarPress = async () => {
     if (imagePicker) {
-      const res = await launchGallery();
+      if (isLoading) return; // ignore taps while an upload is running
+      const res = await launchGallery([4, 4], false, true, true);
 
-      imagePicker(res?.asset);
-      if (res?.asset) {
-        try {
-          await updateAvatar({
-            uri: res.asset.uri,
-            height: res.asset.height,
-            width: res.asset.width,
-            mimeType: res.asset.mimeType,
-            fileName: res.asset.fileName,
-            assetId: getPickerName(res.asset.uri),
-          }).unwrap();
-        } catch (err) {
-          imagePickerError?.(true, err);
+      if (!res?.asset) {
+        // Cancelling the picker is not an error; only report real problems.
+        if (!res?.canceled) {
+          imagePickerError?.(true, {
+            message: res?.error || "Couldn't pick that image",
+          });
         }
-      } else {
-        imagePickerError?.(true, "Cancelled: No image selected");
+        return;
+      }
+
+      imagePicker(res.asset);
+      const payload = {
+        uri: res.asset.uri,
+        height: res.asset.height,
+        width: res.asset.width,
+        mimeType: res.asset.mimeType,
+        fileName: res.asset.fileName,
+        assetId: getPickerName(res.asset.uri),
+        base64: res.asset.base64,
+      };
+      try {
+        try {
+          await updateAvatar(payload).unwrap();
+        } catch (err) {
+          // Uploads are duplicate-proof on the server, so one retry is safe.
+          if (err?.status === "FETCH_ERROR" || err?.status === "TIMEOUT_ERROR") {
+            await new Promise((r) => setTimeout(r, 800));
+            await updateAvatar(payload).unwrap();
+          } else {
+            throw err;
+          }
+        }
+      } catch (err) {
+        console.log("[avatar upload failed]", JSON.stringify(err)?.slice(0, 500));
+        imagePickerError?.(true, { message: uploadErrorMessage(err) });
       }
     } else if (onPress) {
       onPress?.();

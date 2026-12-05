@@ -188,7 +188,7 @@ const EditProfileScreen = () => {
   };
 
   const handleImagePicker = (image) => {
-    if (image.error) {
+    if (image?.error) {
       setErrMsg(image.error);
     } else {
       // update user cover image
@@ -227,10 +227,10 @@ const EditProfileScreen = () => {
         type: "failed",
         timer: 2500,
         msg:
-          err?.data ||
-          err?.message ||
+          (typeof err?.message === "string" && err.message) ||
+          (typeof err?.data === "string" && err.data) ||
           err?.data?.message ||
-          "Operation was canceled, please try again",
+          "Couldn't upload your photo. Please try again.",
       });
     }
   };

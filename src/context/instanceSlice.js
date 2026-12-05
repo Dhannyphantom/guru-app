@@ -119,6 +119,7 @@ export const extendedUserApiSlice = apiSlice.injectEndpoints({
           url: "/create/category",
           method: "POST",
           body: formData,
+          timeout: 180000,
         };
       },
     }),
@@ -129,6 +130,7 @@ export const extendedUserApiSlice = apiSlice.injectEndpoints({
           url: "/create/subject",
           method: "POST",
           body: formData,
+          timeout: 180000,
         };
       },
     }),
@@ -177,6 +179,7 @@ export const extendedUserApiSlice = apiSlice.injectEndpoints({
           url: "/create/questions",
           method: "POST",
           body: formData,
+          timeout: 180000,
         };
       },
       invalidatesTags: ["PRO_LEADERBORAD"],
@@ -198,8 +201,13 @@ export const extendedUserApiSlice = apiSlice.injectEndpoints({
           );
           formData.append("file", {
             uri: data?.image.uri,
-            name: data?.image.fileName,
-            type: data?.image.mimeType,
+            name:
+              data?.image.fileName ||
+              data?.image.uri?.split(/[?#]/)[0].split("/").pop() ||
+              "image.jpg",
+            type: data?.image.mimeType?.startsWith("image/")
+              ? data.image.mimeType
+              : "image/jpeg",
           });
         }
 
@@ -209,6 +217,7 @@ export const extendedUserApiSlice = apiSlice.injectEndpoints({
           url: `/instance/${data?.route}`,
           method: "PUT",
           body: formData,
+          timeout: isMedia ? 120000 : 15000,
         };
       },
       invalidatesTags: ["FETCH_INSTANCE"],

@@ -238,6 +238,19 @@ export const extendedUserApiSlice = apiSlice.injectEndpoints({
     }),
     updateUserAvatar: builder.mutation({
       query: (media) => {
+        // Preferred: JSON with the image inline (no file-path reading on the phone).
+        if (media.base64) {
+          return {
+            url: "/users/updateAvatar",
+            method: "POST",
+            body: {
+              image: media.base64,
+              mimeType: media.mimeType?.startsWith("image/") ? media.mimeType : "image/jpeg",
+              fileName: media.fileName || "photo.jpg",
+            },
+            timeout: 120000,
+          };
+        }
         const formData = new FormData();
         formData.append(
           "data",
@@ -247,16 +260,18 @@ export const extendedUserApiSlice = apiSlice.injectEndpoints({
             bucket: "avatars",
           }),
         );
+        // The server can't read a file that has no name, so always send one.
         formData.append("file", {
           uri: media.uri,
-          name: media.fileName,
-          type: media.mimeType,
+          name: media.fileName || media.uri?.split(/[?#]/)[0].split("/").pop() || "photo.jpg",
+          type: media.mimeType?.startsWith("image/") ? media.mimeType : "image/jpeg",
         });
 
         return {
           url: "/users/updateAvatar",
           method: "POST",
           body: formData,
+          timeout: 120000, // photos on slow networks need longer than the 15s default
         };
       },
       invalidatesTags: ["USER"],

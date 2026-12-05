@@ -97,42 +97,101 @@ export const getUserProfile = (user) => ({
   avatar: user?.avatar,
 });
 
+const EXT_MIME = {
+  jpg: "image/jpeg",
+  jpeg: "image/jpeg",
+  png: "image/png",
+  webp: "image/webp",
+  gif: "image/gif",
+  heic: "image/heic",
+  heif: "image/heif",
+  avif: "image/avif",
+};
+
+const lastSegment = (uri) =>
+  String(uri || "").split(/[?#]/)[0].split("/").pop() || "";
+
+/** A usable image mime type even when the picker returns none (or a wrong one). */
+export const guessMime = (name, mimeType) => {
+  if (typeof mimeType === "string" && mimeType.startsWith("image/")) {
+    return mimeType;
+  }
+  const ext = String(name || "").split(".").pop().toLowerCase();
+  return EXT_MIME[ext] || "image/jpeg";
+};
+
+/** Guarantees fileName + mimeType: without a file name the server can't read the upload. */
+const normalizeAsset = (asset) => {
+  const base = asset?.fileName || lastSegment(asset?.uri) || `photo-${Date.now()}`;
+  const mimeType = guessMime(base, asset?.mimeType);
+  const fileName = base.includes(".")
+    ? base
+    : `${base}.${mimeType.split("/")[1].replace("jpeg", "jpg")}`;
+  return { ...asset, fileName, mimeType };
+};
+
+/** Human-readable message for a failed upload (timeouts, offline, server text). */
+export const uploadErrorMessage = (
+  err,
+  fallback = "Couldn't upload your photo. Please try again.",
+) => {
+  if (!err) return fallback;
+  if (err.status === "TIMEOUT_ERROR") {
+    return "The upload took too long. Check your connection and try again.";
+  }
+  if (err.status === "FETCH_ERROR") {
+    return "Unable to reach the server. Check your internet connection and try again.";
+  }
+  if (typeof err.data === "string" && err.data.trim()) return err.data;
+  if (typeof err.data?.message === "string") return err.data.message;
+  if (typeof err.message === "string" && err.message) return err.message;
+  return fallback;
+};
+
 export const launchGallery = async (
   aspect = [4, 4],
   multiple = false,
   allowsEditing = true,
+  withBase64 = false,
 ) => {
-  const permission = await ImagePicker.getMediaLibraryPermissionsAsync();
+  // The system photo picker needs no permission, so we don't gate on one
+  // (the old check wrongly blocked Android 14 / iOS "selected photos" users).
+  const options = {
+    allowsEditing: allowsEditing && !multiple,
+    aspect,
+    mediaTypes: ["images"],
+    allowsMultipleSelection: multiple,
+    quality: 0.8, // re-encodes: smaller uploads on slow networks
+    exif: false,
+    base64: withBase64, // lets the avatar upload skip reading the file from disk
+    // iOS: hand back JPEG instead of HEIC
+    preferredAssetRepresentationMode: "compatible",
+  };
 
-  if (permission.granted) {
-    const result = await ImagePicker.launchImageLibraryAsync({
-      allowsEditing,
-      aspect,
-      // mediaTypes: MediaType,
-      mediaTypes: ImagePicker.MediaTypeOptions.Images,
-      allowsMultipleSelection: multiple,
-      legacy: false,
-    });
-
-    if (result.canceled) {
-      return { error: "Operation was canceled" };
-    } else {
-      if (multiple) {
-        return { assets: result.assets };
-      } else {
-        return { asset: result.assets[0] };
+  let result;
+  try {
+    result = await ImagePicker.launchImageLibraryAsync(options);
+  } catch (err) {
+    if (/permission/i.test(err?.message || "")) {
+      const req = await ImagePicker.requestMediaLibraryPermissionsAsync();
+      if (!req.granted && req.accessPrivileges !== "limited") {
+        return { error: "Please allow access to your photos in Settings" };
       }
-    }
-  } else {
-    const reqPermission =
-      await ImagePicker.requestMediaLibraryPermissionsAsync();
-    if (reqPermission.granted) {
-      const data = await launchGallery();
-      return data;
+      try {
+        result = await ImagePicker.launchImageLibraryAsync(options);
+      } catch {
+        return { error: "Couldn't open your photo library. Please try again." };
+      }
     } else {
-      return { error: "Please grant permission to access photo library" };
+      return { error: "Couldn't open your photo library. Please try again." };
     }
   }
+
+  if (!result || result.canceled || !result.assets?.length) {
+    return { error: "Operation was canceled", canceled: true };
+  }
+  const assets = result.assets.map(normalizeAsset);
+  return multiple ? { assets } : { asset: assets[0] };
 };
 
 export const dateFormatter = (date, type, xtraData) => {
@@ -516,9 +575,7 @@ export const addInstanceActions = ({
 };
 
 export const getPickerName = (pickerUri) => {
-  return Platform.OS === "web"
-    ? pickerUri
-    : pickerUri?.split("ImagePicker/")[1];
+  return Platform.OS === "web" ? pickerUri : lastSegment(pickerUri) || undefined;
 };
 
 export const getFormData = (data, bucket, isArray) => {
@@ -542,8 +599,12 @@ export const getFormData = (data, bucket, isArray) => {
       if (Boolean(item?.image?.uri)) {
         const fileObj = {
           uri: item?.image?.uri,
-          name: getPickerName(item?.image?.uri),
-          type: item?.image?.mimeType || "image/png",
+          name:
+            getPickerName(item?.image?.uri) || item?.image?.fileName || "image.jpg",
+          type: guessMime(
+            getPickerName(item?.image?.uri) || item?.image?.fileName,
+            item?.image?.mimeType,
+          ),
         };
         formData.append("media_file", fileObj);
       }
@@ -560,8 +621,11 @@ export const getFormData = (data, bucket, isArray) => {
     );
     formData.append("media_file", {
       uri: data?.image?.uri,
-      name: getPickerName(data?.image?.uri),
-      type: data.image.mimeType || "image/png",
+      name: getPickerName(data?.image?.uri) || data?.image?.fileName || "image.jpg",
+      type: guessMime(
+        getPickerName(data?.image?.uri) || data?.image?.fileName,
+        data?.image?.mimeType,
+      ),
     });
   }
 
